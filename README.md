@@ -24,7 +24,17 @@
 
 历史资料来自[新浪双色球](https://view.lottery.sina.com.cn/lotto/pc_zst/index?lottoType=ssq&actionType=chzs&type=500&dpc=1)与[新浪大乐透](https://view.lottery.sina.com.cn/lotto/pc_zst/index?lottoType=dlt&actionType=chzs&type=500&dpc=1)。开奖信息以官方公告为准。此项目仅用于历史观察，不提供投注交易或中奖预测。
 
-Pages 先加载同目录的开奖快照，再向[原站公开开奖接口](https://shuangcai-overlay-xw.mompanda.chatgpt.site/api/draws)核对归档。访问页面时、前台每 15 分钟和点击“刷新数据”时检查。原站接口只提供已入库的结果，刷新页面不会触发原站抓取。源站中断、历史缺行、倒退或冲突时保留已验证数据。页面标明期号和快照时间，时间采用北京时间。
+GitHub Actions 每天按北京时间 **21:47、22:37、次日 07:17** 直接核对两个彩种。关闭电脑和网页后仍可运行。每次成功都会发布[本站开奖快照](https://mompanda.github.io/shuangcai-overlay/draws.json)。新开奖会追加到仓库，只有核对时间变化时不提交代码。浏览器只从本站读取数据，前台每 15 分钟检查一次，点击“刷新数据”可立即重新读取已发布结果。
+
+“快照生成于”表示归档内容最近变化的时间，“最近核对于”表示两个彩种均成功校验的时间。两者均用北京时间显示。超过 24 小时未成功核对会提示用户核实。数据源更新可能晚于开奖时间。
+
+### 运行状态与手动补查
+
+1. 在[自动核对双彩开奖并发布](https://github.com/mompanda/shuangcai-overlay/actions/workflows/update-draws.yml)查看运行结果。摘要列出最新期号和新增条数。
+2. 如需重新抓取，有写入权限的维护者可点 **Run workflow**，选择 `main`。运行成功后再刷新网页。
+3. 暂时性网络错误最多重试两次。任一彩种校验失败、开奖冲突、期号倒退或缺期，均停止本次发布并保留线上数据。排查时先看失败步骤的日志，核对原始页面后重新运行。
+
+GitHub 可能延迟定时任务，公开仓库长期无活动也可能暂停定时任务。若出现停用提示，请在 Actions 页面重新启用。[GitHub 定时触发说明](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
 
 ## 本地构建
 
@@ -37,19 +47,16 @@ npm run build
 npm run preview
 ```
 
-预览地址为 [http://127.0.0.1:4187/shuangcai-overlay/](http://127.0.0.1:4187/shuangcai-overlay/)。静态文件使用相对路径。构建同时生成 Pages 发布目录 `docs/`、通用静态目录 `dist/` 和单文件 `offline/shuangcai-overlay.html`。运行时无需安装数据库或配置密钥。
+预览地址为 [http://127.0.0.1:4187/shuangcai-overlay/](http://127.0.0.1:4187/shuangcai-overlay/)。静态文件使用相对路径。构建同时生成网页目录 `docs/`、通用静态目录 `dist/` 和单文件 `offline/shuangcai-overlay.html`。运行时无需安装数据库或配置密钥。
 
 ## 维护快照
 
-运行 `npm run update-data` 分别抓取两彩种最近 500 期。两份数据都通过期号连续性、号码、列位、和值与跨度校验，并与旧记录一致后，才替换 `public/draws.json`，旧期归档会保留。无新增时不改文件。
+日常维护由[工作流](.github/workflows/update-draws.yml)负责。仅需在本地排查或更新离线文件时，先同步 `main` 分支，再运行以下命令。两个彩种各取最近 500 期。两份数据都通过期号连续性、号码、列位、和值与跨度校验，并与旧记录一致后，才原子替换 `public/draws.json`，保留旧期归档。无新增时只更新最近成功核对时间。
 
 ```sh
 npm run update-data
 npm test
 npm run build
-git add public/draws.json docs
-git commit -m "更新开奖归档"
-git push
 ```
 
-本站从 `main` 分支的 `/docs` 目录发布。更新代码或快照后需重新构建并提交对应的静态文件。使用其他域名部署时，默认先使用仓库快照，在线核对需原站允许该来源。第三方依赖许可见 [THIRD_PARTY_NOTICES.txt](docs/THIRD_PARTY_NOTICES.txt)。
+Pages 的发布来源为 **GitHub Actions**。工作流串行运行，使用 GitHub 临时令牌。归档任务只需仓库内容写入权限，部署任务使用 Pages 和身份令牌权限。定时与手动运行直接使用 `docs/` 内已构建的网页，并替换其中的开奖快照。修改前端后，请运行 `npm run build`，将源码与更新的 `docs/` 一起提交。代码推送时工作流会重新构建并核对产物。第三方依赖许可见 [THIRD_PARTY_NOTICES.txt](docs/THIRD_PARTY_NOTICES.txt)。

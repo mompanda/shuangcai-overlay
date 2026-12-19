@@ -5,7 +5,7 @@ import { buildChart, chainEdges } from "../lib/chart.mjs";
 import { pickingTargets, resolvePendingGame, withPickingRows } from "../lib/picking.mjs";
 
 import { visibleRows, visibleWindow } from "../lib/view.mjs";
-import { live, loadDraws, offline } from "../lib/client-data.mjs";
+import { checkOverdue, loadDraws, offline } from "../lib/client-data.mjs";
 import { readSelections, saveSelection as writeRecord, removeSelection as deleteRecord, importSelections, storageKey } from "../lib/selections.mjs";
 
 type Game = "ssq" | "dlt";
@@ -17,10 +17,9 @@ type Data = {
   draws: Draw[];
   source: string;
   status: {
-    mode: "snapshot" | "live"; snapshotAt?: string; message?: string;
-    lastCheckedAt?: string | null; lastSuccessAt?: string | null; error?: string | null;
-    mirror?: boolean; offlineFallback?: boolean;
-    sources?: Partial<Record<Game, Source>>;
+    mode: "snapshot"; snapshotAt: string;
+    lastCheckedAt?: string | null;
+    sources: Record<Game, Source>;
   };
 };
 type Cell = {
@@ -33,6 +32,7 @@ type PickingTarget = { baseIssue: string; issue: string; estimated: boolean };
 type Edge = { fromIssue: string; toIssue: string; zone: Zone; from: number; to: number; kind: Kind };
 type Selection = { issue: string | null; id: string; title: string; game: Game; front: number[]; back: number[]; createdAt: string };
 const CHART_ROW_HEIGHT = 32;
+const REFRESH_INTERVAL = 15 * 60 * 1000;
 const pad = (value: number) => String(value).padStart(2, "0");
 const names: Record<Game, string> = { ssq: "双色球", dlt: "大乐透" };
 const numberLimit = (game: Game, zone: Zone) => zone === "front" ? (game === "ssq" ? 33 : 35) : (game === "ssq" ? 16 : 12);
@@ -80,6 +80,8 @@ export default function OverlayClient() {
   const [scrollY, setScrollY] = useState(0);
   const importRef = useRef<HTMLInputElement>(null);
   const busy = useRef(false);
+  const lastRead = useRef(0);
+  const lastVerified = useRef<Data | null>(null);
   const [selectionError, setSelectionError] = useState("");
   const [pickNotice, setPickNotice] = useState("");
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -89,21 +91,16 @@ export default function OverlayClient() {
   const loadData = useCallback(async (refresh = false) => {
     if (busy.current) return;
     busy.current = true;
-    if (refresh) { setSyncing(true); setMessage(""); }
+    lastRead.current = Date.now();
+    setSyncing(true);
+    if (refresh) setMessage("");
     try {
-      const result = await loadDraws(refresh) as Data;
-      setData(old => {
-        if (!old) return result;
-        // Metadata can change while the archive and chart stay identical.
-        if (old.draws.length > result.draws.length && !live) return { ...old, status: { ...old.status, mirror: false, offlineFallback: true } };
-        const same = old.draws.length === result.draws.length &&
-          old.status.sources?.dlt?.latestIssue === result.status.sources?.dlt?.latestIssue &&
-          old.status.sources?.ssq?.latestIssue === result.status.sources?.ssq?.latestIssue;
-        return same ? { ...result, draws: old.draws } : result;
-      });
+      const result = await loadDraws(refresh, lastVerified.current) as Data;
+      lastVerified.current = result;
+      setData(result);
       setError("");
-      if (refresh && !result.status.error) setMessage(live ? "已检查开奖来源。" : result.status.mirror ? "已核对公开开奖数据。" : "已重新读取本站快照，暂时无法核对在线来源。");
-    } catch (cause) { setError(failure(cause)); }
+      if (refresh && !offline()) setMessage("已重新读取本站发布的开奖快照。");
+    } catch (cause) { setMessage(""); setError(failure(cause)); }
     finally { setLoading(false); setSyncing(false); busy.current = false; }
   }, []);
   const loadSelections = useCallback(() => {
@@ -113,20 +110,24 @@ export default function OverlayClient() {
     } catch (cause) { setSelectionReadState("failed"); setHistoryError(failure(cause)); }
   }, []);
   useEffect(() => {
-    setFileMode(offline());
-    void loadData().then(() => {
-      if (!offline() && location.origin === "https://mompanda.github.io") void loadData();
-    });
+    const embedded = offline();
+    setFileMode(embedded);
+    void loadData();
     loadSelections();
     const changed = (event: StorageEvent) => {
       if (event.key === storageKey || event.key === null) loadSelections();
     };
     window.addEventListener("storage", changed);
-    const timer = offline() ? undefined : window.setInterval(() => {
+    const timer = embedded ? undefined : window.setInterval(() => {
       if (!document.hidden) void loadData();
-    }, live ? 60_000 : 900_000);
+    }, REFRESH_INTERVAL);
+    const resume = () => {
+      if (!document.hidden && Date.now() - lastRead.current >= REFRESH_INTERVAL) void loadData();
+    };
+    if (!embedded) document.addEventListener("visibilitychange", resume);
     return () => {
       window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", resume);
       window.removeEventListener("storage", changed);
     };
   }, [loadData, loadSelections]);
@@ -263,24 +264,27 @@ export default function OverlayClient() {
     return `${label}：连续${cell.lowerBound ? "至少" : ""}${cell.omission}个完整期未出现${cell.lowerBound ? "；之前存在数据边界或缺失，不能确定完整遗漏长度" : ""}。`;
   }
 
-  const stale = !live && data?.status.snapshotAt && Date.now() - Date.parse(data.status.snapshotAt) > 3 * 86400000;
+  const checkedAt = data?.status.lastCheckedAt;
   return (
     <main className="workspace">
       <header className="site-header">
         <div className="identity"><span className="identity-icon" aria-hidden="true"><i /><i /><i /><i /></span><div><h1>双彩重叠走势图</h1><p>把两个彩种，放在同一张图里看。</p></div></div>
         <nav aria-label="页面导航"><a className="nav-active" href="#chart">同期走势</a><button onClick={() => selectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>自主选号</button><button onClick={() => historyRef.current?.scrollIntoView({ behavior: "smooth", block: "start" })}>我的记录<span className="nav-count">{selectionReadState === "ready" ? selections.length : "—"}</span></button></nav>
-        {fileMode ? <span className="sync-button offline-label">离线版</span> : <button className="button button-primary sync-button" onClick={sync} disabled={syncing}><span className={syncing ? "sync-symbol spinning" : "sync-symbol"} aria-hidden="true">↻</span>{syncing ? "正在检查" : live ? "同步开奖" : "刷新数据"}</button>}
+        {fileMode ? <span className="sync-button offline-label">离线版</span> : <button className="button button-primary sync-button" onClick={sync} disabled={syncing}><span className={syncing ? "sync-symbol spinning" : "sync-symbol"} aria-hidden="true">↻</span>{syncing ? "正在读取" : "刷新数据"}</button>}
       </header>
       <section className="source-strip" aria-label="数据状态">
         <div className="source-item"><span className="source-dot red" /><strong>双色球</strong><span>{data?.status.sources?.ssq?.latestIssue || "—"}期</span>{data?.status.sources?.ssq?.sourceUpdated && <small>来源更新 {data.status.sources.ssq.sourceUpdated}</small>}</div>
         <div className="source-item"><span className="source-dot blue" /><strong>大乐透</strong><span>{data?.status.sources?.dlt?.latestIssue || "—"}期</span>{data?.status.sources?.dlt?.sourceUpdated && <small>来源更新 {data.status.sources.dlt.sourceUpdated}</small>}</div>
-        <span className="source-check">{loading ? "正在读取开奖数据…" : data?.status.mode === "snapshot" ? `快照生成于 ${formatTime(data.status.snapshotAt)}` : data?.status.lastCheckedAt ? `检查于 ${formatTime(data.status.lastCheckedAt)}` : "尚未完成在线检查"} <span>北京时间</span></span>
+        <span className="source-check">{loading ? "正在读取开奖数据…" : data ? <>
+          快照生成于 {formatTime(data.status.snapshotAt)} <span>北京时间</span>
+        </> : "暂无可用快照"}</span>
       </section>
-      {!live && data && <p className="snapshot-note" role="status">
-        {fileMode ? "此文件使用内置快照，不会自动更新。" : data.status.mirror ? "已核对公开开奖数据。仅供历史观察。" : data.status.offlineFallback ? "在线来源暂不可用，当前显示本站快照。" : "刷新时核对公开开奖数据，来源不可用时保留本站快照。"}
-        {stale && <strong> 快照已超过 3 天，请核对最新开奖公告。</strong>}
+      {data && <p className="snapshot-note" role="status">
+        {fileMode ? "离线文件不会自动更新。" : "GitHub 定时核对开奖，刷新可读取已发布的快照。"}
+        {checkedAt ? ` 最近核对于 ${formatTime(checkedAt)}（北京时间）。` : " 暂无核对时间记录。"}
+        {!fileMode && checkOverdue(checkedAt) && <strong> 距上次成功核对已超过 24 小时，请以官方公告为准。</strong>}
       </p>}
-      {(error || data?.status.error) && <div className="notice notice-error" role="alert"><strong>数据读取或更新失败</strong><span>{error || data?.status.error} {data?.draws.length ? "当前继续显示已验证数据。" : "暂不显示未经验证的开奖数据。"}</span><button onClick={sync} disabled={syncing}>重试</button></div>}
+      {error && <div className="notice notice-error" role="alert"><strong>读取快照失败</strong><span>{error} {data ? "当前继续显示已验证数据。" : "暂不显示未经验证的开奖数据。"}</span><button onClick={sync} disabled={syncing}>重试</button></div>}
       {message && <div className="notice notice-success" role="status"><span>{message}</span><button aria-label="关闭提示" onClick={() => setMessage("")}>×</button></div>}
       <section id="chart" className={optionsOpen ? "chart-section expanded" : "chart-section"} aria-labelledby="chart-title">
         <div className="section-heading"><div><h2 id="chart-title">同期走势</h2><span className="heading-note">按年份与期序号合并，不按开奖日期配对</span></div><span className="archive-count">双色球 {countSsq} 期 <i /> 大乐透 {countDlt} 期 <i /> 已配对 {paired} 期</span></div>
@@ -370,7 +374,6 @@ export default function OverlayClient() {
           <button className="text-button" disabled={selectionReadState !== "ready"} onClick={() => importRef.current?.click()}>导入备份</button>
           <button className="button button-quiet" disabled={!selections.length || selectionReadState !== "ready"} onClick={exportBackup}>导出备份</button>
         </div><span className="muted">{selectionReadState === "ready" ? `${selections.length} 份方案` : "数量暂不可用"}</span></div>
-        {live && <p className="history-note">旧版共享记录已停止公开访问，历史数据保留在原数据库中。</p>}
         {historyError ? <p role="alert" className="inline-error">{historyError}</p> : historyNotice && <p role="status" className="history-note">{historyNotice}</p>}
         {selectionReadState !== "ready" ? <div className="empty-history" role="status"><div><strong>{selectionReadState === "loading" ? "正在读取记录" : "记录暂不可读取"}</strong><p>已有记录不会因本次读取失败而改变。</p>{selectionReadState === "failed" && <button className="text-button" onClick={() => void loadSelections()}>重试读取</button>}</div></div> : !selections.length ? <div className="empty-history"><span className="empty-history-icon" aria-hidden="true">＋</span><div><strong>从一个观察开始</strong><p>在上方选好号码并保存，或使用备份恢复记录。</p></div></div> : <div className="saved-list">{selections.map(item => <article className="saved-selection" key={item.id}><div className="saved-title"><span className={`saved-game ${item.game}`}>{names[item.game]}</span><h3>{item.title}</h3><small>{item.issue && !item.title.includes(item.issue) ? item.issue + "期 · " : ""}{formatTime(item.createdAt)}</small></div><div className="saved-numbers"><strong className="detail-front">{item.front.map(pad).join("  ")}</strong><span>+</span><strong className="detail-back">{item.back.map(pad).join("  ")}</strong></div><div className="saved-actions"><button className="text-button" onClick={() => { setMessage(""); setHistoryNotice(""); setGame(item.game); setFront([...item.front]); setBack([...item.back]); setTitle(item.title); setDraftIssue(item.issue ?? targets[item.game]?.issue ?? null); setPickNotice(""); selectionRef.current?.scrollIntoView({ behavior: "smooth" }); }}>载入</button><button className="text-button delete-button" onClick={() => removeSelection(item.id)} aria-label={`删除方案${item.title}`}>删除</button></div></article>)}</div>}
       </section>

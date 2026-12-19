@@ -1,0 +1,89 @@
+name: 自动核对双彩开奖并发布
+
+on:
+  schedule:
+    # UTC → 北京时间 21:47、22:37、次日 07:17
+    - cron: "47 13 * * *"
+    - cron: "37 14 * * *"
+    - cron: "17 23 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/update-draws.yml"
+      - "docs/**"
+      - "lib/**"
+      - "public/**"
+      - "scripts/**"
+      - "src/**"
+      - "tests/**"
+      - "package*.json"
+
+permissions: {}
+
+concurrency:
+  group: shuangcai-pages
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    if: github.ref == 'refs/heads/main'
+    name: 核对开奖与归档
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: 核对两彩种并记录结果
+        id: draws
+        run: |
+          set -euo pipefail
+          node scripts/actions-sync.mjs
+      - name: 验证归档和回归测试
+        run: npm test
+      - name: 核对提交的网页与源代码一致
+        if: github.event_name == 'push'
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run build
+          git diff --exit-code --stat -- docs/app.js docs/app.css docs/index.html docs/favicon.svg
+      - name: 仅在新增开奖时保存历史
+        if: steps.draws.outputs.added != '0'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git add -- public/draws.json docs/draws.json
+          git commit -m "归档新增的 ${{ steps.draws.outputs.added }} 条开奖记录"
+          git -c credential.helper= -c 'credential.helper=!gh auth git-credential' push origin HEAD:main
+      - name: 上传已验证的网页
+        uses: actions/upload-pages-artifact@7b1f4a764d45c48632c6b24a0339c27f5614fb0b # v4
+        with:
+          path: docs
+          retention-days: 1
+
+  publish:
+    name: 发布 GitHub Pages
+    needs: sync
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: 部署本次核对结果
+        id: deployment
+        uses: actions/deploy-pages@d6db90164ac5ed86f2b6aed7e0febac5b3c0c03e # v4
