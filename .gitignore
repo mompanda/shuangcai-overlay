@@ -1,0 +1,16 @@
+node_modules/
+dist/
+offline/
+.env*
+*.log
+*.tmp
+*.tsbuildinfo
+.DS_Store
+*.zip
+*.sqlite*
+.wrangler/
+.openai/
+*.pem
+coverage/
+playwright-report/
+test-results/

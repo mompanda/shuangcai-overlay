@@ -1,0 +1,23 @@
+{
+  "name": "shuangcai-overlay",
+  "version": "1.0.0",
+  "private": true,
+  "description": "按完整期号对齐双色球和大乐透的双彩历史走势图",
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "test": "node --test tests/*.test.mjs && node scripts/update-data.mjs --check",
+    "build": "node scripts/build.mjs",
+    "update-data": "node scripts/update-data.mjs",
+    "preview": "node scripts/preview.mjs"
+  },
+  "dependencies": {
+    "react": "19.2.6",
+    "react-dom": "19.2.6"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.0"
+  }
+}
