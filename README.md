@@ -34,7 +34,9 @@ GitHub Actions 每天按北京时间 **21:47、22:37、次日 07:17** 直接核�
 2. 如需重新抓取，有写入权限的维护者可点 **Run workflow**，选择 `main`。运行成功后再刷新网页。
 3. 暂时性网络错误最多重试两次。任一彩种校验失败、开奖冲突、期号倒退或缺期，均停止本次发布并保留线上数据。排查时先看失败步骤的日志，核对原始页面后重新运行。
 
-GitHub 可能延迟定时任务，公开仓库长期无活动也可能暂停定时任务。若出现停用提示，请在 Actions 页面重新启用。[GitHub 定时触发说明](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
+若 GitHub 调度积压，工作流还会利用提前排入的备用任务补查。每天北京时间 17:43 至 20:43 每小时安排一次备用触发。只有实际启动时间落在 21:37 至 22:37 之前、且该时段尚无新增归档时，备用任务才会抓取和发布。正常启动时直接跳过。原有三个常规时点不受此限制。
+
+GitHub 可能延迟或丢弃定时任务，不能保证准点运行。公开仓库长期无活动也可能暂停定时任务。若出现停用提示，请在 Actions 页面重新启用。[GitHub 定时触发说明](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#schedule)
 
 ## 本地构建
 
